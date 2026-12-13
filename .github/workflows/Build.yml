@@ -1,14 +1,19 @@
-name: Build Kernel
+ name: Build Kernel
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ "lineage-23.2" ]
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo apt-get clean
+          df -h /
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
@@ -25,6 +30,7 @@ jobs:
           curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -s next
 
       - name: Build
+        shell: bash
         run: |
           MK="make -j$(nproc) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             CROSS_COMPILE=aarch64-linux-gnu- \
@@ -34,15 +40,22 @@ jobs:
           scripts/config --file out/.config \
             -e KSU -e KPROBES -e HAVE_KPROBES -e KPROBE_EVENTS
           $MK olddefconfig
-          $MK Image
+          $MK Image 2>&1 | tee build.log
 
       - name: Package AnyKernel3
         run: |
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3
           cp out/arch/arm64/boot/Image AnyKernel3/
+          sed -i 's|^do.devicecheck=.*|do.devicecheck=0|; s|^block=.*|block=boot;|; s|^is_slot_device=.*|is_slot_device=auto;|' AnyKernel3/anykernel.sh
           cd AnyKernel3 && zip -r9 ../sapphire-ksun.zip . -x ".git*"
 
       - uses: actions/upload-artifact@v4
         with:
           name: sapphire-ksun
           path: sapphire-ksun.zip
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build.log
